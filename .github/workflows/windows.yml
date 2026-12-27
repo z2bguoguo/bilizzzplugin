@@ -1,0 +1,53 @@
+name: Windows x64 plugin
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Fetch and check OpenCV 4.11.0
+        shell: pwsh
+        run: |
+          $file = "$env:RUNNER_TEMP\cv.exe"
+          curl.exe -fL --retry 3 -o $file https://github.com/opencv/opencv/releases/download/4.11.0/opencv-4.11.0-windows.exe
+          if ((Get-FileHash $file).Hash -ne '7c9d1c0b70db1b1952cc815252fced9a07f51267563cf3eaa1674d734c49b8e4') { throw 'OpenCV checksum mismatch' }
+          7z x $file "-o$env:RUNNER_TEMP" -y | Out-Null
+          if ($LASTEXITCODE) { throw 'OpenCV extraction failed' }
+          $cv = "$env:RUNNER_TEMP\opencv\build"
+          "CV_ROOT=$cv" >> $env:GITHUB_ENV
+          "$cv\x64\vc16\bin" >> $env:GITHUB_PATH
+      - name: Build and test real detector
+        shell: pwsh
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          $env:BAR_EXE = (Resolve-Path target\release\healthbar.exe).Path
+          node --test test/plugin.test.js
+      - name: Package plugin folders
+        shell: pwsh
+        run: |
+          $dir = 'plugins\devices\healthbar'
+          Copy-Item target\release\healthbar.exe $dir
+          Copy-Item "$env:CV_ROOT\x64\vc16\bin\opencv_world4110.dll" $dir
+          Copy-Item README.md $dir
+          if (Test-Path "$env:CV_ROOT\etc\licenses") { Copy-Item "$env:CV_ROOT\etc\licenses" $dir -Recurse }
+          Compress-Archive -Path plugins -DestinationPath bilizzzplugin-win-x64.zip
+          Expand-Archive bilizzzplugin-win-x64.zip smoke
+          $env:BAR_EXE = (Resolve-Path smoke\plugins\devices\healthbar\healthbar.exe).Path
+          $env:Path = (($env:Path -split ';') | Where-Object { $_ -notlike '*opencv*' }) -join ';'
+          node --test test/plugin.test.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bilizzzplugin-win-x64
+          path: bilizzzplugin-win-x64.zip
+          if-no-files-found: error

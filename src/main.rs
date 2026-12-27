@@ -1,0 +1,142 @@
+#[cfg(windows)]
+mod capture;
+mod detector;
+use detector::Detector;
+use serde_json::{json, Value};
+use std::{
+    io::{self, BufRead, Read},
+    thread,
+    time::{Duration, Instant},
+};
+
+extern "C" {
+    fn camera(
+        index: i32,
+        width: i32,
+        height: i32,
+        fps: i32,
+        ptr: *mut *mut u8,
+        w: *mut i32,
+        h: *mut i32,
+        stride: *mut i32,
+    ) -> i32;
+}
+struct Service {
+    det: Detector,
+    clock: Instant,
+    next: u64,
+    frames: u64,
+    period: u64,
+}
+impl Service {
+    fn sample(&mut self, hp: Option<f64>, size: [u32; 2], ms: u64, replay: bool) {
+        let event = self.det.update(hp, ms);
+        self.frames += 1;
+        if replay || ms >= self.next || event.is_some() {
+            let rate = 1000 * self.frames / (ms - self.period + 1);
+            println!(
+                "{}",
+                json!({"hp":hp,"event":event,"ms":ms,"size":size,"roi":self.det.roi(size[0],size[1]),"rate":rate})
+            );
+            if ms >= self.next {
+                self.next = ms + 300;
+                self.period = ms;
+                self.frames = 0
+            }
+        }
+    }
+    unsafe fn bgr(&mut self, ptr: *const u8, w: u32, h: u32, stride: i32, ms: u64, replay: bool) {
+        let [x, y, rw, rh] = self.det.roi(w, h);
+        let value = self.det.measure(
+            ptr.add(y as usize * stride as usize + x as usize * 3),
+            rw,
+            rh,
+            stride,
+            3,
+        );
+        self.sample(value, [w, h], ms, replay)
+    }
+    fn obs(&mut self, delay: Duration) {
+        let (mut p, mut w, mut h, mut stride) = (std::ptr::null_mut(), 0, 0, 0);
+        loop {
+            let t = Instant::now();
+            unsafe {
+                if camera(
+                    self.det.n("camera") as i32,
+                    self.det.c["size"][0].as_i64().unwrap() as i32,
+                    self.det.c["size"][1].as_i64().unwrap() as i32,
+                    self.det.n("fps") as i32,
+                    &mut p,
+                    &mut w,
+                    &mut h,
+                    &mut stride,
+                ) == 0
+                {
+                    println!("{}", json!({"state":"DirectShow 无画面，正在重试"}));
+                    self.det.reset();
+                    thread::sleep(Duration::from_secs(1));
+                    continue;
+                }
+                self.bgr(
+                    p,
+                    w as u32,
+                    h as u32,
+                    stride,
+                    self.clock.elapsed().as_millis() as u64,
+                    false,
+                )
+            }
+            thread::sleep(delay.saturating_sub(t.elapsed()))
+        }
+    }
+}
+fn main() {
+    let mut input = io::stdin().lock();
+    let mut line = String::new();
+    input.read_line(&mut line).unwrap();
+    let c: Value = serde_json::from_str(&line).unwrap();
+    let delay = Duration::from_secs_f64(1. / c["fps"].as_f64().unwrap());
+    let mut s = Service {
+        det: Detector::new(c),
+        clock: Instant::now(),
+        next: 0,
+        frames: 0,
+        period: 0,
+    };
+    // Deterministic offline test mode. Only accessible via command-line arguments.
+    let args: Vec<_> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--raw") {
+        let w: u32 = args[2].parse().unwrap();
+        let h: u32 = args[3].parse().unwrap();
+        assert!((1..=16384).contains(&w) && (1..=16384).contains(&h));
+        let mut buf = vec![0; (w * h * 3) as usize];
+        let mut frame = 0;
+        while input.read_exact(&mut buf).is_ok() {
+            unsafe {
+                s.bgr(
+                    buf.as_ptr(),
+                    w,
+                    h,
+                    (w * 3) as i32,
+                    frame * 1000 / s.det.n("fps") as u64,
+                    true,
+                )
+            }
+            frame += 1;
+        }
+        return;
+    }
+    drop(input);
+    thread::spawn(|| {
+        let _ = io::stdin().read_exact(&mut [0]);
+        std::process::exit(0)
+    });
+    if s.det.c["source"] == "obs" {
+        s.obs(delay);
+        return;
+    }
+    #[cfg(windows)]
+    capture::run(&mut s, delay);
+    #[cfg(not(windows))]
+    panic!("Windows required");
+}
