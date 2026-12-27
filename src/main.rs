@@ -91,6 +91,11 @@ impl Service {
     }
 }
 fn main() {
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--windows") {
+        capture::print_windows();
+        return;
+    }
     let mut input = io::stdin().lock();
     let mut line = String::new();
     input.read_line(&mut line).unwrap();

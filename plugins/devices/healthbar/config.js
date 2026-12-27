@@ -7,9 +7,20 @@ const number = (label, value, min, max) => ({
   max,
 });
 export const settings = {
-  source: text("采集方式 window / obs / list", "window"),
+  source: {
+    ...text("采集方式", "window"),
+    options: [
+      { value: "window", label: "指定窗口" },
+      { value: "obs", label: "OBS 虚拟摄像机" },
+    ],
+  },
+  windowId: {
+    ...text("采集窗口", ""),
+    placeholder: "按下方标题自动匹配",
+    refresh: "刷新窗口",
+  },
   title: text(
-    "窗口标题或 #句柄（多个候选用 | 分隔）",
+    "备用标题（自动匹配时使用，多个用 | 分隔）",
     "绝区零|Zenless Zone Zero",
   ),
   match: text("匹配 contains / exact / foreground", "contains"),
@@ -66,14 +77,21 @@ export function parse(values = {}) {
       c[k] = +v;
     } else c[k] = v;
   }
+  if (c.source === "list") c.source = "window";
+  if (c.windowId && !/^#\d+@\d+$/.test(c.windowId))
+    throw Error("请刷新并重新选择窗口");
   for (const [k, allowed] of Object.entries({
-    source: ["window", "obs", "list"],
+    source: ["window", "obs"],
     profile: [...Object.keys(presets), "custom"],
     match: ["contains", "exact", "foreground"],
     direction: ["right", "left", "up", "down"],
   }))
     if (!allowed.includes(c[k])) throw Error(settings[k].label);
-  if (c.source === "window" && !c.title.replaceAll("|", "").trim())
+  if (
+    c.source === "window" &&
+    !c.windowId &&
+    !c.title.replaceAll("|", "").trim()
+  )
     throw Error("请选择窗口");
   if (c.source === "obs" && c.camera < 0)
     throw Error("请明确指定 OBS 虚拟摄像头编号，其他编号可能打开实体摄像头");

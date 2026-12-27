@@ -182,3 +182,34 @@ test("ZZZ profiles at different scales, dark background, gradient and small resi
     assert.equal(rows[3].hp, null);
   }
 });
+
+test("window picker distinguishes duplicate titles and exits after enumeration", async () => {
+  const { listWindows } = await import("../plugins/devices/healthbar/index.js");
+  const options = [
+    { label: "绝区零 · PID 100", value: "#123@100" },
+    { label: "绝区零 · PID 200", value: "#321@200" },
+  ];
+  const rows = await listWindows((file, args, opts, cb) => {
+    assert.deepEqual(args, ["--windows"]);
+    assert.equal(opts.shell, false);
+    cb(null, JSON.stringify({ options }));
+  });
+  assert.deepEqual(rows.options, options);
+  assert.equal(
+    parse({ title: "", windowId: rows.options[1].value }).windowId,
+    "#321@200",
+  );
+  assert.throws(() => parse({ windowId: "--raw" }));
+  await assert.rejects(
+    listWindows((file, args, opts, cb) => cb(null, "invalid")),
+  );
+  if (process.platform === "win32") {
+    const r = spawnSync(
+      process.env.BAR_EXE || "target/debug/healthbar.exe",
+      ["--windows"],
+      { encoding: "utf8", timeout: 5000 },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(Array.isArray(JSON.parse(r.stdout).options));
+  }
+});

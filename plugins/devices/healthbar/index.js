@@ -1,14 +1,36 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parse, settings } from "./config.js";
 const exe = fileURLToPath(new URL("./healthbar.exe", import.meta.url));
+export function listWindows(run = execFile) {
+  return new Promise((resolve, reject) => {
+    run(
+      exe,
+      ["--windows"],
+      { windowsHide: true, shell: false, timeout: 5000, encoding: "utf8" },
+      (error, output) => {
+        if (error)
+          return reject(
+            Error("读取窗口失败，请检查插件是否完整安装。" + error.message),
+          );
+        try {
+          const { options } = JSON.parse(output);
+          if (!Array.isArray(options)) throw Error();
+          resolve({ options });
+        } catch {
+          reject(Error("窗口列表无效，请更新采集程序。"));
+        }
+      },
+    );
+  });
+}
 export default {
   id: "healthbar",
   label: "血条检测 · 绝区零 / 通用",
   order: 40,
   description:
-    "连接后启动本机采集，再次连接应用设置。list 会将窗口标题显示给工作台客户端，复制 #编号 到窗口标题，再切回 window。obs 需指定虚拟摄像头编号。改框请选 custom。只检测画面，请先用通知测试。",
+    "点击「刷新窗口」后从下拉列表选择游戏，点击「连接」开始或切换采集。窗口重建后请重新选择。OBS 模式请指定虚拟摄像头编号。改框请选 custom。",
   settings,
   actions: { 重建基线: [] },
   defaults: {},
@@ -104,6 +126,9 @@ export default {
       });
     }
     return {
+      routes: {
+        "/plugin/options/devices/healthbar/windowId": () => listWindows(),
+      },
       connect: (values) => start(parse(values)),
       disconnect,
       dispose: disconnect,

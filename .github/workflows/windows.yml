@@ -51,3 +51,26 @@ jobs:
           name: bilizzzplugin-win-x64
           path: bilizzzplugin-win-x64.zip
           if-no-files-found: error
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bilizzzplugin-win-x64
+      - name: Publish tested ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="build-$GITHUB_RUN_NUMBER"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; fi
+          unzip -tq bilizzzplugin-win-x64.zip
+          sha256sum bilizzzplugin-win-x64.zip > bilizzzplugin-win-x64.zip.sha256
+          gh release create "$tag" bilizzzplugin-win-x64.zip bilizzzplugin-win-x64.zip.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "游戏血条触发器 · Windows x64 · $tag" \
+            --notes "请先更新 [bilidglab](https://github.com/z2bguoguo/bilidglab/releases/latest)，再将 ZIP 中的 plugins 合并到 start.cmd 同级目录。重启后进入外设 → 血条检测 → 刷新窗口，选择游戏并连接。"

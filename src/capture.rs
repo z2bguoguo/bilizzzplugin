@@ -30,7 +30,37 @@ unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
     }
     BOOL(1)
 }
+fn windows_list() -> Vec<(HWND, String)> {
+    let mut list = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut list as *mut _ as isize));
+    }
+    list
+}
+
+fn window_id(hwnd: HWND) -> (String, u32) {
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    (format!("#{}@{}", hwnd.0 as usize, pid), pid)
+}
+
+pub fn print_windows() {
+    let options = windows_list()
+        .into_iter()
+        .map(|(hwnd, name)| {
+            let (value, pid) = window_id(hwnd);
+            json!({"value":value,"label":format!("{name} · PID {pid} · #{}", hwnd.0 as usize)})
+        })
+        .collect::<Vec<_>>();
+    println!("{}", json!({"options":options}));
+}
+
 fn matches(c: &Value, h: HWND, name: &str) -> bool {
+    if let Some(selected) = c["windowId"].as_str().filter(|id| !id.is_empty()) {
+        return selected == window_id(h).0;
+    }
     c["title"]
         .as_str()
         .unwrap()
@@ -53,16 +83,8 @@ pub fn run(s: &mut Service, delay: Duration) {
         RoInitialize(RO_INIT_MULTITHREADED).unwrap();
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         loop {
-            let mut list: Vec<(HWND, String)> = vec![];
-            let _ = EnumWindows(Some(collect), LPARAM(&mut list as *mut _ as isize));
-            if s.det.c["source"] == "list" {
-                let names = list
-                    .iter()
-                    .map(|(h, n)| format!("#{} {}", h.0 as usize, n))
-                    .collect::<Vec<_>>()
-                    .join(" ｜ ");
-                println!("{}", json!({"state":names}));
-            } else if let Some((h, name)) = list.iter().find(|(h, n)| {
+            let list = windows_list();
+            if let Some((h, name)) = list.iter().find(|(h, n)| {
                 matches(&s.det.c, *h, n)
                     && !IsIconic(*h).as_bool()
                     && (s.det.c["match"] != "foreground" || GetForegroundWindow() == *h)
