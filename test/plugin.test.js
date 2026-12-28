@@ -213,3 +213,102 @@ test("window picker distinguishes duplicate titles and exits after enumeration",
     assert.ok(Array.isArray(JSON.parse(r.stdout).options));
   }
 });
+
+test("16:10 adaptive ROI and on-demand single JPEG use original pixel coordinates", () => {
+  const c = parse({});
+  const image = Buffer.alloc(2560 * 1600 * 3);
+  for (let y = 68; y < 82; y++)
+    for (let x = 358; x < 704; x++) image[(y * 2560 + x) * 3 + 1] = 180;
+  const r = spawnSync(
+    process.env.BAR_EXE || "target/debug/healthbar",
+    ["--raw", "2560", "1600", "--preview"],
+    {
+      input: Buffer.concat([
+        Buffer.from(JSON.stringify(c) + "\n"),
+        image,
+        image,
+      ]),
+      maxBuffer: 4e6,
+    },
+  );
+  assert.equal(r.status, 0, r.stderr.toString());
+  const rows = r.stdout
+    .toString()
+    .trim()
+    .split("\n")
+    .map((v) => JSON.parse(v));
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows[0].roi, [358, 70, 404, 9]);
+  assert.ok(Math.abs(rows[0].hp - 85.8) < 0.3);
+  assert.equal(rows[1].preview, 1);
+  assert.equal(rows[1].width, 2560);
+  assert.equal(Buffer.from(rows[1].jpeg, "base64").readUInt16BE(), 0xffd8);
+  assert.equal(rows[2].hp, rows[0].hp);
+});
+test("admin opt-in, preview isolation and live apply without UAC restart", async () => {
+  let p,
+    calls = 0;
+  const driver = plugin.create({ emit: () => {} }, (file, args) => {
+    calls++;
+    assert.equal(args[0], "--elevate");
+    assert.match(args[1], /^[a-f0-9]{48}$/);
+    p = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill() {},
+    });
+    queueMicrotask(() => p.emit("spawn"));
+    return p;
+  });
+  const request = driver.routes["/plugin/preview/devices/healthbar"];
+  assert.throws(request);
+  await driver.connect({ privilege: "admin" });
+  p.stdin.read();
+  p.stdout.write('{"state":"connected"}\n');
+  const result = request();
+  assert.equal(request(), result);
+  assert.equal(p.stdin.read().toString(), "1\n");
+  p.stdout.write('{"preview":1,"jpeg":"private","width":2560,"height":1600}\n');
+  assert.equal((await result).jpeg, "private");
+  assert.ok(!JSON.stringify(driver.status()).includes("private"));
+  await driver.connect({ privilege: "admin", profile: "custom", x: 10 });
+  assert.equal(calls, 1);
+  assert.match(p.stdin.read().toString(), /^update /);
+  const aborted = request();
+  driver.disconnect();
+  await assert.rejects(aborted);
+});
+test(
+  "Windows pipe handshake without elevation",
+  { skip: process.platform !== "win32", timeout: 20000 },
+  async () => {
+    const { spawn } = await import("node:child_process");
+    const { randomBytes } = await import("node:crypto");
+    const { once } = await import("node:events");
+    const child = spawn(
+      process.env.BAR_EXE || "target/debug/healthbar.exe",
+      ["--test-pipe", randomBytes(24).toString("hex")],
+      { windowsHide: true },
+    );
+    let errors = "";
+    child.stderr.on("data", (chunk) => (errors += chunk));
+    try {
+      const ready = Promise.race([
+        once(child.stdout, "data"),
+        once(child, "close").then(() => {
+          throw Error(errors || "No worker status");
+        }),
+      ]);
+      child.stdin.write(
+        JSON.stringify(
+          parse({ title: "__nonexistent_capture_window_zzz_test__" }),
+        ) + "\n",
+      );
+      const [buf] = await ready;
+      assert.ok(JSON.parse(buf.toString().trim().split("\n")[0]).state);
+    } finally {
+      child.kill();
+    }
+  },
+);

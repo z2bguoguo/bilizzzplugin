@@ -14,6 +14,14 @@ export const settings = {
       { value: "obs", label: "OBS 虚拟摄像机" },
     ],
   },
+  privilege: {
+    ...text("采集权限", "normal"),
+    options: [
+      { label: "普通权限", value: "normal" },
+      { label: "管理员权限（连接时请求 UAC）", value: "admin" },
+    ],
+    when: { source: "window" },
+  },
   windowId: {
     ...text("采集窗口", ""),
     placeholder: "按下方标题自动匹配",
@@ -51,12 +59,107 @@ export const settings = {
   timeout: number("丢失后重置 ms", 180, 1, 10000),
 };
 export const presets = {
+  zzz1610: [14, 4.4, 15.8, 0.55],
   classic: [13, 4.25, 12.4, 0.7],
   compact: [14, 4.85, 10.9, 0.7],
   zzz: [14, 4.85, 15.6, 0.7],
   clip: [14.5, 4.4, 15.5, 0.65],
   shot: [14.2, 2.5, 15.8, 0.7],
 };
+function choices(key, label, options, editable = false) {
+  Object.assign(settings[key], {
+    label,
+    editable,
+    options: Object.entries(options).map(([value, label]) => ({
+      value,
+      label,
+    })),
+  });
+}
+choices("match", "窗口匹配方式", {
+  contains: "标题包含",
+  exact: "标题完全一致",
+  foreground: "仅采集匹配的前台窗口",
+});
+choices("profile", "血条位置预设", {
+  zzz: "绝区零 · 自动适配 16:9 / 16:10",
+  zzz1610: "绝区零 · 16:10（2560×1600）",
+  classic: "绝区零 · 经典布局",
+  compact: "绝区零 · 短血条",
+  clip: "带边框录屏",
+  shot: "顶部裁切截图",
+  custom: "自定义检测框",
+});
+choices("direction", "填充方向", {
+  right: "从左到右",
+  left: "从右到左",
+  up: "从下到上",
+  down: "从上到下",
+});
+for (const [key, title] of Object.entries({
+  cursor: "显示鼠标",
+  client: "只采集窗口客户区",
+  empty: "空白画面视为零血",
+}))
+  choices(key, title, { 0: "关闭", 1: "开启" });
+choices("buffers", "采集缓冲帧", {
+  1: "1 帧",
+  2: "2 帧（默认）",
+  3: "3 帧",
+  4: "4 帧",
+});
+for (const [key, list] of Object.entries({
+  fps: [15, 24, 30, 45, 60, 90, 120, 144, 165, 240],
+  resolution: [
+    "1280x720",
+    "1920x1080",
+    "1920x1200",
+    "2560x1440",
+    "2560x1600",
+    "3840x2160",
+  ],
+  confirm: [1, 2, 3, 4, 5, 8, 10],
+  threshold: [0.5, 1, 2, 3, 5, 10],
+  low: [10, 15, 20, 25, 30, 40, 50],
+  cooldown: [0, 50, 100, 180, 250, 500, 1000],
+  timeout: [100, 180, 250, 500, 1000],
+  jump: [20, 30, 36, 50, 75, 100],
+  cover: [25, 40, 48, 50, 60, 75, 90],
+  density: [50, 65, 75, 80, 90, 100],
+  gap: [0, 1, 2, 3, 5, 10],
+  start: [0, 2, 4, 6, 8, 10],
+  minimum: [0, 1, 2, 4, 5, 10],
+}))
+  choices(
+    key,
+    settings[key].label,
+    Object.fromEntries(list.map((v) => [v, String(v)])),
+    true,
+  );
+choices(
+  "colors",
+  "血条颜色 · HSV",
+  {
+    "19,65,84-95,255,255": "绝区零 · 黄绿渐变",
+    "0,90,90-10,255,255|170,90,90-179,255,255": "红色",
+    "35,65,65-90,255,255": "绿色",
+    "95,80,70-130,255,255": "蓝色",
+    "0,0,195-179,55,255": "白色",
+  },
+  true,
+);
+settings.profile.region = {
+  fields: ["x", "y", "width", "height"],
+  custom: "custom",
+  presets,
+  adaptive: { zzz: { aspect: 1.6, preset: "zzz1610" } },
+};
+for (const k of ["camera", "resolution"]) settings[k].when = { source: "obs" };
+for (const k of ["windowId", "title", "match", "buffers", "client", "cursor"])
+  settings[k].when = { source: "window" };
+for (const k of settings.profile.region.fields)
+  settings[k].when = { profile: "custom" };
+
 export function parse(values = {}) {
   const c = {};
   for (const [k, f] of Object.entries(settings)) {
@@ -82,6 +185,7 @@ export function parse(values = {}) {
     throw Error("请刷新并重新选择窗口");
   for (const [k, allowed] of Object.entries({
     source: ["window", "obs"],
+    privilege: ["normal", "admin"],
     profile: [...Object.keys(presets), "custom"],
     match: ["contains", "exact", "foreground"],
     direction: ["right", "left", "up", "down"],
@@ -116,5 +220,9 @@ export function parse(values = {}) {
     return a;
   });
   if (c.ranges.length > 12) throw Error("最多 12 段颜色");
+  if (c.profile === "zzz")
+    c.aspectBox = Object.fromEntries(
+      settings.profile.region.fields.map((k, i) => [k, presets.zzz1610[i]]),
+    );
   return c;
 }

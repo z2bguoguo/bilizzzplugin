@@ -46,7 +46,16 @@ impl Detector {
         self.c[k].as_f64().unwrap()
     }
     pub fn roi(&self, w: u32, h: u32) -> [u32; 4] {
-        let scale = |k: &str, d: u32| (self.n(k) * d as f64 / 100.).round() as u32;
+        let alt = self.c["aspectBox"]
+            .as_object()
+            .filter(|_| (w as f64 / h as f64 - 1.6).abs() < 0.015);
+        let scale = |k: &str, d: u32| {
+            let pct = alt
+                .and_then(|b| b.get(k))
+                .and_then(Value::as_f64)
+                .unwrap_or_else(|| self.n(k));
+            (pct * d as f64 / 100.).round() as u32
+        };
         let x = scale("x", w).min(w - 1);
         let y = scale("y", h).min(h - 1);
         [

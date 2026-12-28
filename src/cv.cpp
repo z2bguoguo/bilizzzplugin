@@ -39,3 +39,22 @@ extern "C" int camera(int index,int width,int height,int fps,
         return 1;
     } catch(...) {cap.release(); return 0;}
 }
+
+#include <opencv2/imgcodecs.hpp>
+// Called only for an outstanding editor request. Rust copies the encoded
+// bytes before the next call on this same thread.
+extern "C" size_t snapshot(const unsigned char* data, int w, int h, int stride,
+                           int channels, const unsigned char** out) noexcept {
+    static thread_local std::vector<unsigned char> jpeg;
+    try {
+        cv::Mat pixels(h,w,CV_8UC(channels),const_cast<unsigned char*>(data),stride);
+        cv::Mat scaled;
+        if (w>2560 || h>1600) {
+            double ratio=std::min(2560.0/w,1600.0/h);
+            cv::resize(pixels,scaled,{},ratio,ratio,cv::INTER_AREA);
+        } else scaled=pixels;
+        if (!cv::imencode(".jpg",scaled,jpeg,{cv::IMWRITE_JPEG_QUALITY,89})) return 0;
+        *out=jpeg.data();
+        return jpeg.size();
+    } catch(...) {return 0;}
+}

@@ -152,6 +152,8 @@ unsafe fn session(s: &mut Service, hwnd: HWND, delay: Duration) -> Result<()> {
     let _ = session.SetIsCursorCaptureEnabled(s.det.n("cursor") == 1.);
     session.StartCapture()?;
     let mut staging = None;
+    let mut preview = None;
+    let mut preview_used = Instant::now();
     let mut last = Instant::now();
     let mut shape = None;
     while IsWindow(Some(hwnd)).as_bool()
@@ -180,6 +182,9 @@ unsafe fn session(s: &mut Service, hwnd: HWND, delay: Duration) -> Result<()> {
         if cw == 0 || ch == 0 {
             break;
         }
+        if s.refresh() {
+            shape = None;
+        }
         let [x, y, rw, rh] = s.det.roi(cw, ch);
         if shape != Some((cw, ch)) {
             let desc = D3D11_TEXTURE2D_DESC {
@@ -197,6 +202,7 @@ unsafe fn session(s: &mut Service, hwnd: HWND, delay: Duration) -> Result<()> {
                 ..Default::default()
             };
             dev.CreateTexture2D(&desc, None, Some(&mut staging))?;
+            preview = None;
             shape = Some((cw, ch));
             s.det.reset();
         }
@@ -220,6 +226,32 @@ unsafe fn session(s: &mut Service, hwnd: HWND, delay: Duration) -> Result<()> {
             .det
             .measure(map.pData.cast(), rw, rh, map.RowPitch as i32, 4);
         ctx.Unmap(dst, 0);
+        let id = take_request();
+        if id != 0 {
+            if preview.is_none() {
+                let mut desc = D3D11_TEXTURE2D_DESC::default();
+                dst.GetDesc(&mut desc);
+                desc.Width = cw;
+                desc.Height = ch;
+                dev.CreateTexture2D(&desc, None, Some(&mut preview))?;
+            }
+            let full = preview.as_ref().unwrap();
+            let bounds = D3D11_BOX {
+                left: ox,
+                top: oy,
+                right: ox + cw,
+                bottom: oy + ch,
+                front: 0,
+                back: 1,
+            };
+            ctx.CopySubresourceRegion(full, 0, 0, 0, 0, &tex, 0, Some(&bounds));
+            ctx.Map(full, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+            send_preview(id, map.pData.cast(), cw, ch, map.RowPitch as i32, 4);
+            ctx.Unmap(full, 0);
+            preview_used = Instant::now();
+        } else if preview.is_some() && preview_used.elapsed() > Duration::from_secs(2) {
+            preview = None;
+        }
         frame.Close()?;
         last = tick;
         s.sample(hp, [cw, ch], s.clock.elapsed().as_millis() as u64, false);

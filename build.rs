@@ -27,7 +27,12 @@ fn main() {
             "cargo:rustc-link-search=native={}",
             root.join("lib/x86_64-linux-gnu").display()
         );
-        for lib in ["opencv_videoio", "opencv_imgproc", "opencv_core"] {
+        for lib in [
+            "opencv_videoio",
+            "opencv_imgcodecs",
+            "opencv_imgproc",
+            "opencv_core",
+        ] {
             println!("cargo:rustc-link-lib={lib}");
         }
     }
