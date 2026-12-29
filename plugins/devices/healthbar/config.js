@@ -9,8 +9,8 @@ const number = (label, value, min, max) => ({
 const boxes = {
   digits: {
     label: "血量数字",
-    normal: [13.02, 7.77, 5.21, 2.04],
-    wide: [13.02, 7, 5.21, 1.83],
+    normal: [25000 / 1920, 8400 / 1080, 10000 / 1920, 2200 / 1080],
+    wide: [25000 / 1920, 7, 10000 / 1920, 2200 / 1200],
     when: { reading: "ocr" },
   },
   portrait: {

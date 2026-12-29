@@ -21,6 +21,7 @@ extern "C" {
         channels: i32,
         style: i32,
         cutoff: i32,
+        scale: f64,
         sep: *const i8,
         out: *mut u8,
     ) -> i32;
@@ -211,6 +212,11 @@ impl Detector {
             channels,
             style,
             self.n("cutoff") as i32,
+            if self.c["digits"]["auto"] == true {
+                w as f64 / 1920.
+            } else {
+                0.
+            },
             cs.as_ptr(),
             out.as_mut_ptr(),
         );

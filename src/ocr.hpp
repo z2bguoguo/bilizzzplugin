@@ -114,7 +114,7 @@ const char *const patterns[] = {
     "36cfffea45beecdfe95bed99efc4dfe78efd5dfd78efd5cfd67ded5bffb9efd68efecffe428bb9eff555535cfe89dd86bfd69ffc"
     "9bec14defefea0049bba73", // 9
 };
-std::string hud(const Mat &gray) {
+std::string hud(const Mat &gray, double &score) {
     Mat sheared, line;
     warpAffine(gray, sheared, Matx23d(1, .22, -.11 * gray.rows, 0, 1, 0), gray.size());
     int top = -1, bottom = 0;
@@ -189,7 +189,8 @@ std::string hud(const Mat &gray) {
                 dp[x + n] = {dp[x].cost + squared / scale + glyph.penalty, dp[x].text + glyph.label};
         }
     }
-    return dp.back().cost < line.cols * .042 ? dp.back().text : "";
+    score = dp.back().cost / line.cols;
+    return score < .042 ? dp.back().text : "";
 }
 
 // Generic high-contrast HUDs: segment separated glyphs and compare their
@@ -258,16 +259,29 @@ std::string generic(const Mat &mask, const std::string &separator) {
 }
 } // namespace
 extern "C" int read_numbers(const unsigned char *data, int w, int h, int stride, int channels, int style,
-                            int cutoff, const char *sep, char *out) noexcept {
+                            int cutoff, double scale, const char *sep, char *out) noexcept {
     try {
         if (w < 8 || h < 7 || w > 4096 || h > 512)
             return 0;
         cv::Mat pixels(h, w, CV_8UC(channels), const_cast<unsigned char *>(data), stride), gray;
         cv::cvtColor(pixels, gray, cv::COLOR_BGR2GRAY);
         std::string text;
-        if (style == 2)
-            text = hud(gray);
-        else {
+        if (style == 2) {
+            double score = 1;
+            text = hud(gray, score);
+            // Invert the preset's pixel rounding before comparing with the 1920-wide prototypes.
+            if (scale > 0 && std::abs(scale - 1) > .001) {
+                double dx = 250.5 * scale - std::round(250 * scale) - .5;
+                double dy = 84.5 * scale - std::round(84 * scale) - .5;
+                cv::Mat aligned;
+                cv::warpAffine(gray, aligned, cv::Matx23d(scale, 0, dx, 0, scale, dy), cv::Size(100, 22),
+                               cv::INTER_CUBIC | cv::WARP_INVERSE_MAP);
+                double other = 1;
+                auto result = hud(aligned, other);
+                if (!result.empty() && other < score)
+                    text = result;
+            }
+        } else {
             cv::Mat mask;
             cv::threshold(gray, mask, cutoff, 255,
                           (style ? cv::THRESH_BINARY_INV : cv::THRESH_BINARY) |
