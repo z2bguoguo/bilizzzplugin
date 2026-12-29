@@ -1,6 +1,7 @@
 use std::{env, path::PathBuf};
 fn main() {
     println!("cargo:rerun-if-changed=src/cv.cpp");
+    println!("cargo:rerun-if-changed=src/ocr.hpp");
     println!("cargo:rerun-if-env-changed=CV_ROOT");
     if env::var("HOST").unwrap() != env::var("TARGET").unwrap() {
         return;

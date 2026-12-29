@@ -13,6 +13,7 @@ extern "C" {
     ) -> i32;
 }
 pub struct Detector {
+    pub hud: crate::hud::Hud,
     pub c: Value,
     ranges: Vec<u8>,
     line: Vec<u8>,
@@ -34,6 +35,7 @@ impl Detector {
         Self {
             c,
             ranges,
+            hud: Default::default(),
             line: vec![],
             base: None,
             last: None,
@@ -45,7 +47,7 @@ impl Detector {
     pub fn n(&self, k: &str) -> f64 {
         self.c[k].as_f64().unwrap()
     }
-    pub fn roi(&self, w: u32, h: u32) -> [u32; 4] {
+    pub fn bar(&self, w: u32, h: u32) -> [u32; 4] {
         let alt = self.c["aspectBox"]
             .as_object()
             .filter(|_| (w as f64 / h as f64 - 1.6).abs() < 0.015);

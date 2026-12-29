@@ -3,6 +3,7 @@ mod capture;
 mod detector;
 #[cfg(windows)]
 mod elevation;
+mod hud;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use detector::Detector;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -59,7 +60,14 @@ struct Service {
 impl Service {
     fn refresh(&mut self) -> bool {
         if let Some(config) = UPDATE.lock().unwrap().take() {
-            self.det = Detector::new(config);
+            let mut new = Detector::new(config);
+            if ["avatar", "portrait", "ids", "faceDistance", "faceFrames"]
+                .iter()
+                .all(|k| self.det.c[*k] == new.c[*k])
+            {
+                new.hud = std::mem::take(&mut self.det.hud);
+            }
+            self.det = new;
             self.next = 0;
             return true;
         }
@@ -68,11 +76,11 @@ impl Service {
     fn sample(&mut self, hp: Option<f64>, size: [u32; 2], ms: u64, replay: bool) {
         let event = self.det.update(hp, ms);
         self.frames += 1;
-        if replay || ms >= self.next || event.is_some() {
+        if replay || ms >= self.next || event.is_some() || self.det.hud.switched.is_some() {
             let rate = 1000 * self.frames / (ms - self.period + 1);
             println!(
                 "{}",
-                json!({"hp":hp,"event":event,"ms":ms,"size":size,"roi":self.det.roi(size[0],size[1]),"rate":rate})
+                json!({"characterId":self.det.hud.active,"previousId":self.det.hud.switched,"numbers":self.det.hud.numbers,"hp":hp,"event":event,"ms":ms,"size":size,"roi":self.det.roi(size[0],size[1]),"rate":rate})
             );
             if ms >= self.next {
                 self.next = ms + 300;
@@ -82,14 +90,7 @@ impl Service {
         }
     }
     unsafe fn bgr(&mut self, ptr: *const u8, w: u32, h: u32, stride: i32, ms: u64, replay: bool) {
-        let [x, y, rw, rh] = self.det.roi(w, h);
-        let value = self.det.measure(
-            ptr.add(y as usize * stride as usize + x as usize * 3),
-            rw,
-            rh,
-            stride,
-            3,
-        );
+        let value = self.det.analyze(ptr, [w, h], [0, 0], stride, 3);
         self.sample(value, [w, h], ms, replay);
         let id = take_request();
         if id != 0 {

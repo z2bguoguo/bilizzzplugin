@@ -31,7 +31,7 @@ export default {
   label: "血条检测 · 绝区零 / 通用",
   order: 40,
   description:
-    "点击「刷新窗口」后从下拉列表选择游戏，点击「连接」开始或切换采集。窗口重建后请重新选择。OBS 模式请指定虚拟摄像头编号。连接后点击「可视化调整」，可暂停画面并拖动检测框。",
+    "点击「刷新窗口」后从下拉列表选择游戏，点击「连接」开始或切换采集。窗口重建后请重新选择。OBS 模式请指定虚拟摄像头编号。连接后点击「可视化调整」，可暂停画面并拖动检测框。数字模式只框两组数和分隔符。绝区零角色按首次稳定上场顺序编号，换队后请断开再连接。",
   settings,
   actions: { 重建基线: [] },
   defaults: {},
@@ -40,6 +40,9 @@ export default {
     connected: "服务运行",
     state: "采集状态",
     hp: "血量 %",
+    characterId: "绝区零 · 当前角色 ID",
+    currentHp: "OCR 当前值",
+    maxHp: "OCR 上限",
     roi: "画面与检测框 x,y,w,h",
     rate: "实测检测 FPS",
     deltaHp: "最近变化",
@@ -142,9 +145,31 @@ export default {
           connected: true,
           hp: m.hp,
           rate: m.rate,
-          state: m.hp == null ? "未识别血条" : "检测中",
+          characterId: m.characterId ?? null,
+          currentHp: m.numbers?.[0] ?? null,
+          maxHp: m.numbers?.[1] ?? null,
+          state:
+            config.avatar === "zzz" && !m.characterId
+              ? "等待稳定头像"
+              : m.hp == null
+                ? config.reading === "ocr"
+                  ? "未识别血量数字"
+                  : "未识别血条"
+                : "检测中",
           roi: m.size.join("×") + " · " + m.roi.join(","),
         });
+        if (
+          config.avatar === "zzz" &&
+          config.ids.includes(m.previousId) &&
+          config.ids.includes(m.characterId) &&
+          m.previousId !== m.characterId
+        )
+          emit({
+            type: "zzzSwitch",
+            characterId: m.characterId,
+            previousId: m.previousId,
+            time: Date.now(),
+          });
         const e = m.event;
         if (!e || ![e.hp, e.previousHp, e.deltaHp].every(Number.isFinite))
           return;
@@ -152,6 +177,7 @@ export default {
         const send = (type) =>
           emit({
             type,
+            characterId: m.characterId ?? 0,
             hp: e.hp,
             previousHp: e.previousHp,
             deltaHp: e.deltaHp,
@@ -183,7 +209,6 @@ export default {
         if (
           proc?.stdin.writable &&
           status.connected &&
-          next.profile === "custom" &&
           [
             "source",
             "privilege",
@@ -209,7 +234,8 @@ export default {
       dispose: disconnect,
       status: () => ({ ...status }),
       execute(op) {
-        if (op.action === "重建基线" && proc) return start(config);
+        if (op.action === "重建基线" && proc?.stdin.writable)
+          proc.stdin.write("update " + JSON.stringify(config) + "\n");
       },
     };
   },

@@ -6,6 +6,56 @@ const number = (label, value, min, max) => ({
   min,
   max,
 });
+const boxes = {
+  digits: {
+    label: "血量数字",
+    normal: [13.02, 7.77, 5.21, 2.04],
+    wide: [13.02, 7, 5.21, 1.83],
+    when: { reading: "ocr" },
+  },
+  portrait: {
+    label: "当前角色大头像",
+    normal: [7.29, 4.91, 4.95, 4.17],
+    wide: [7.29, 4.42, 4.95, 3.75],
+    when: { avatar: "zzz" },
+  },
+};
+function boxSettings(key) {
+  const { label, normal, wide, when } = boxes[key];
+  const fields = ["X", "Y", "Width", "Height"].map((v) => key + v);
+  const option = {
+    ...text(label + "位置", "auto"),
+    when,
+    options: [
+      { value: "auto", label: "绝区零 · 自动适配" },
+      { value: "custom", label: "自定义区域" },
+    ],
+    region: {
+      label: "框选" + label,
+      fields,
+      custom: "custom",
+      presets: { auto: normal, wide },
+      adaptive: { auto: { aspect: 1.6, preset: "wide" } },
+    },
+  };
+  return {
+    [key]: option,
+    ...Object.fromEntries(
+      fields.map((name, i) => [
+        name,
+        {
+          ...number(
+            label + [" 左", " 上", " 宽", " 高"][i] + " %",
+            wide[i],
+            i >= 2 ? 0.01 : 0,
+            100,
+          ),
+          when: { ...when, [key]: "custom" },
+        },
+      ]),
+    ),
+  };
+}
 export const settings = {
   source: {
     ...text("采集方式", "window"),
@@ -38,6 +88,17 @@ export const settings = {
   buffers: number("采集缓冲帧", 2, 1, 4),
   camera: number("OBS 虚拟摄像头 DirectShow 编号", -1, -1, 64),
   resolution: text("OBS 请求分辨率", "1920x1080"),
+  reading: text("血量判定依据", "bar"),
+  ...boxSettings("digits"),
+  font: text("OCR 数字样式", "zzz"),
+  denominator: text("分母（血量上限）", "last"),
+  separator: text("数字分隔符", "/"),
+  cutoff: number("二值化阈值（通用样式，0 自动）", 0, 0, 254),
+  avatar: text("绝区零 · 当前角色识别", "off"),
+  ...boxSettings("portrait"),
+  faceDistance: number("头像差异容差", 20, 3, 80),
+  faceFrames: number("头像连续确认帧", 4, 1, 60),
+  roleIds: text("按首次上场顺序指定三个 ID", "1,2,3"),
   profile: text("预设 zzz / classic / compact / clip / shot / custom", "zzz"),
   x: number("自定义 左 %", 14, 0, 100),
   y: number("自定义 上 %", 4.85, 0, 100),
@@ -76,6 +137,45 @@ function choices(key, label, options, editable = false) {
     })),
   });
 }
+choices("reading", "血量判定依据", {
+  bar: "进度条颜色",
+  ocr: "数字 OCR · 当前值与上限",
+});
+choices("font", "OCR 数字样式", {
+  zzz: "绝区零 · 斜体白字 /",
+  light: "通用 · 浅字深底",
+  dark: "通用 · 深字浅底",
+});
+choices("denominator", "分母（血量上限）", {
+  last: "分隔符后方 · 当前 / 上限",
+  first: "分隔符前方 · 上限 / 当前",
+});
+choices(
+  "separator",
+  "数字分隔符",
+  { "/": "斜杠 /", "|": "竖线 |", ":": "冒号 :", "-": "横线 -" },
+  true,
+);
+choices("avatar", "绝区零 · 当前角色识别", {
+  off: "关闭",
+  zzz: "按大头像首次上场顺序编号",
+});
+for (const k of ["font", "denominator", "separator", "cutoff"])
+  settings[k].when = { reading: "ocr" };
+for (const k of ["faceFrames", "faceDistance", "roleIds"])
+  settings[k].when = { avatar: "zzz" };
+for (const k of [
+  "profile",
+  "direction",
+  "colors",
+  "cover",
+  "start",
+  "gap",
+  "density",
+  "minimum",
+  "empty",
+])
+  settings[k].when = { reading: "bar" };
 choices("match", "窗口匹配方式", {
   contains: "标题包含",
   exact: "标题完全一致",
@@ -109,6 +209,9 @@ choices("buffers", "采集缓冲帧", {
   4: "4 帧",
 });
 for (const [key, list] of Object.entries({
+  cutoff: [0, 90, 125, 150, 180, 210],
+  faceDistance: [10, 15, 20, 25, 30],
+  faceFrames: [1, 2, 3, 4, 6, 10],
   fps: [15, 24, 30, 45, 60, 90, 120, 144, 165, 240],
   resolution: [
     "1280x720",
@@ -158,7 +261,7 @@ for (const k of ["camera", "resolution"]) settings[k].when = { source: "obs" };
 for (const k of ["windowId", "title", "match", "buffers", "client", "cursor"])
   settings[k].when = { source: "window" };
 for (const k of settings.profile.region.fields)
-  settings[k].when = { profile: "custom" };
+  settings[k].when = { profile: "custom", reading: "bar" };
 
 export function parse(values = {}) {
   const c = {};
@@ -173,7 +276,10 @@ export function parse(values = {}) {
         !Number.isFinite(+v) ||
         +v < f.min ||
         +v > f.max ||
-        (!["x", "y", "width", "height", "threshold"].includes(k) &&
+        (!Object.keys(boxes).some((key) =>
+          settings[key].region.fields.includes(k),
+        ) &&
+          !["x", "y", "width", "height", "threshold"].includes(k) &&
           !Number.isInteger(+v))
       )
         throw Error(f.label + " 范围 " + f.min + " ~ " + f.max);
@@ -184,6 +290,10 @@ export function parse(values = {}) {
   if (c.windowId && !/^#\d+@\d+$/.test(c.windowId))
     throw Error("请刷新并重新选择窗口");
   for (const [k, allowed] of Object.entries({
+    reading: ["bar", "ocr"],
+    avatar: ["off", "zzz"],
+    font: ["zzz", "light", "dark"],
+    denominator: ["first", "last"],
     source: ["window", "obs"],
     privilege: ["normal", "admin"],
     profile: [...Object.keys(presets), "custom"],
@@ -199,6 +309,28 @@ export function parse(values = {}) {
     throw Error("请选择窗口");
   if (c.source === "obs" && c.camera < 0)
     throw Error("请明确指定 OBS 虚拟摄像头编号，其他编号可能打开实体摄像头");
+  for (const [key, b] of Object.entries(boxes)) {
+    if (!["auto", "custom"].includes(c[key])) throw Error(b.label + "位置无效");
+    const auto = c[key] === "auto";
+    const box = auto ? b.normal : settings[key].region.fields.map((k) => c[k]);
+    if (box[0] + box[2] > 100.000001 || box[1] + box[3] > 100.000001)
+      throw Error(b.label + "框越界");
+    c[key] = { auto, box, wide: b.wide };
+  }
+  c.ids = c.roleIds.split(/[,，]/).map(Number);
+  if (
+    c.ids.length !== 3 ||
+    new Set(c.ids).size !== 3 ||
+    c.ids.some((n) => !Number.isInteger(n) || n < 1 || n > 2147483647)
+  )
+    throw Error("请输入三个不同的正整数 ID，用逗号分隔");
+  if (
+    c.reading === "ocr" &&
+    (!/^[!-~]{1,4}$/.test(c.separator) || /\d/.test(c.separator))
+  )
+    throw Error("分隔符限 1～4 个可见 ASCII 非数字字符");
+  if (c.reading === "ocr" && c.font === "zzz" && c.separator !== "/")
+    throw Error("绝区零斜体仅支持 /，自定义分隔符请选择通用数字样式");
   c.size = c.resolution.split("x").map(Number);
   if (
     c.size.length !== 2 ||

@@ -58,3 +58,4 @@ extern "C" size_t snapshot(const unsigned char* data, int w, int h, int stride,
         return jpeg.size();
     } catch(...) {return 0;}
 }
+#include "ocr.hpp"

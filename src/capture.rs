@@ -185,7 +185,7 @@ unsafe fn session(s: &mut Service, hwnd: HWND, delay: Duration) -> Result<()> {
         if s.refresh() {
             shape = None;
         }
-        let [x, y, rw, rh] = s.det.roi(cw, ch);
+        let [x, y, rw, rh] = s.det.bounds(cw, ch);
         if shape != Some((cw, ch)) {
             let desc = D3D11_TEXTURE2D_DESC {
                 Width: rw,
@@ -224,7 +224,7 @@ unsafe fn session(s: &mut Service, hwnd: HWND, delay: Duration) -> Result<()> {
         ctx.Map(dst, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
         let hp = s
             .det
-            .measure(map.pData.cast(), rw, rh, map.RowPitch as i32, 4);
+            .analyze(map.pData.cast(), [cw, ch], [x, y], map.RowPitch as i32, 4);
         ctx.Unmap(dst, 0);
         let id = take_request();
         if id != 0 {
